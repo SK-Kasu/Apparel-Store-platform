@@ -15,7 +15,12 @@ export type InventoryProduct = {
   description: string;
   category: string;
   categoryId: string | null;
+  imageUrl: string | null;
   basePrice: number;
+  sku: string;
+  size: string;
+  color: string;
+  inventoryCount: number;
   isArchived: boolean;
   createdAt: string;
   variantCount: number;
@@ -44,6 +49,7 @@ export type CreateInventoryInput = {
   color: string;
   inventoryCount: number;
   description?: string;
+  imageUrl?: string | null;
   tenantId?: string;
 };
 
@@ -56,14 +62,17 @@ export type UpdateProductInput = {
   title?: string;
   category?: string;
   basePrice?: number;
+  description?: string;
+  imageUrl?: string | null;
 };
 
 export type DeleteInventoryResult = {
-  action: "archived-product" | "deleted-variant";
+  action: "archived-product" | "deleted-product" | "deleted-variant";
   productId: string;
   variantId?: string;
   sku?: string;
   title?: string;
+  imageUrl?: string | null;
   source?: "database" | "mock";
   warning?: string;
 };

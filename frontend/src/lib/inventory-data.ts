@@ -36,6 +36,7 @@ type ProductRecord = {
   title: string;
   description: string;
   categoryId: string | null;
+  imageUrl: string | null;
   basePrice: DecimalLike;
   isArchived: boolean;
   createdAt: Date;
@@ -116,8 +117,14 @@ async function database() {
 }
 
 function refreshProduct(product: InventoryProduct): InventoryProduct {
+  const primary = product.variants[0];
+
   return {
     ...product,
+    sku: primary?.sku ?? "",
+    size: primary?.size ?? "",
+    color: primary?.color ?? "",
+    inventoryCount: primary?.inventoryCount ?? 0,
     variantCount: product.variants.length,
     stockTotal: product.variants.reduce(
       (total, variant) => total + variant.inventoryCount,
@@ -142,7 +149,12 @@ function seedMockState(): MockState {
         description: "Belted longline trench in warm beige.",
         category: "Outerwear",
         categoryId: "mock-category-outerwear",
+        imageUrl: "/products/trench-coat.jpg",
         basePrice: 12999,
+        sku: "OUT-TRENCH-M-BEIGE",
+        size: "M",
+        color: "Beige",
+        inventoryCount: 12,
         isArchived: false,
         createdAt: at(2),
         variantCount: 0,
@@ -176,7 +188,12 @@ function seedMockState(): MockState {
         description: "Fluid pleated midi with a tie waist.",
         category: "Dresses",
         categoryId: "mock-category-dresses",
+        imageUrl: "/products/pleated-midi-dress.jpg",
         basePrice: 8999,
+        sku: "DRE-MIDI-S-SAGE",
+        size: "S",
+        color: "Sage",
+        inventoryCount: 4,
         isArchived: false,
         createdAt: at(20),
         variantCount: 0,
@@ -210,7 +227,12 @@ function seedMockState(): MockState {
         description: "Soft rib-knit crew neck.",
         category: "Tops",
         categoryId: "mock-category-tops",
+        imageUrl: "/products/ribbed-knit-top.jpg",
         basePrice: 4599,
+        sku: "TOP-RIB-XS-CREAM",
+        size: "XS",
+        color: "Cream",
+        inventoryCount: 0,
         isArchived: false,
         createdAt: at(50),
         variantCount: 0,

@@ -14,6 +14,8 @@ datasource db {
 
 enum UserRole {
   CUSTOMER
+  STAFF
+  INVENTORY_MANAGER
   ADMIN
 }
 
@@ -42,10 +44,16 @@ model Tenant {
 }
 
 model User {
-  id    String   @id @default(uuid()) @db.Uuid
-  email String   @unique @db.VarChar(254)
-  name  String   @db.VarChar(120)
-  role  UserRole @default(CUSTOMER)
+  id           String   @id @default(uuid()) @db.Uuid
+  email        String   @unique @db.VarChar(254)
+  name         String   @db.VarChar(120)
+  phone        String?  @db.VarChar(24)
+  passwordHash String?  @db.Text
+  role         UserRole @default(CUSTOMER)
+  isActive     Boolean  @default(true)
+  isApproved   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model Product {
@@ -54,6 +62,7 @@ model Product {
   categoryId  String?          @db.Uuid
   title       String           @db.VarChar(200)
   description String           @db.Text
+  imageUrl    String?          @db.Text
   basePrice   Decimal          @db.Decimal(12, 2)
   isArchived  Boolean          @default(false)
   createdAt   DateTime         @default(now())
