@@ -23,11 +23,13 @@ type InventoryKind = "variant" | "product";
 
 function readKind(
   body: Record<string, unknown>,
-  request: Request
+  request: Request,
+  fallback: InventoryKind
 ): InventoryKind {
-  const raw = body.kind ?? new URL(request.url).searchParams.get("kind");
+  const raw = body.kind ?? new URL(request.url).searchParams.get("kind") ?? undefined;
 
-  if (raw === undefined || raw === "variant") return "variant";
+  if (raw === undefined) return fallback;
+  if (raw === "variant") return "variant";
   if (raw === "product") return "product";
 
   throw new InventoryRequestError(400, "kind must be 'variant' or 'product'");
@@ -37,7 +39,7 @@ export async function PATCH(request: Request, { params }: RouteContext) {
   try {
     const { id } = await params;
     const body = await readJsonBody(request);
-    const kind = readKind(body, request);
+    const kind = readKind(body, request, "variant");
 
     if (kind === "variant") {
       const input: UpdateVariantInput = {};
@@ -75,12 +77,32 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       input.category = asChoice(body.category, CATEGORY_OPTIONS, "category");
     }
 
-    if (body.basePrice !== undefined) {
-      input.basePrice = asNumber(body.basePrice, "basePrice", { min: 0.01 });
+    if (body.basePrice !== undefined || body.price !== undefined) {
+      input.basePrice = asNumber(body.basePrice ?? body.price, "basePrice", { min: 0.01 });
     }
 
-    if (input.title === undefined && input.category === undefined && input.basePrice === undefined) {
-      throw new InventoryRequestError(400, "Provide title, category, or basePrice");
+    if (body.description !== undefined) {
+      input.description = asText(body.description, "description", { min: 0, max: 2000 });
+    }
+
+    if (body.imageUrl !== undefined) {
+      input.imageUrl =
+        body.imageUrl === null || body.imageUrl === ""
+          ? null
+          : asText(body.imageUrl, "imageUrl", { min: 1, max: 2000 });
+    }
+
+    if (
+      input.title === undefined &&
+      input.category === undefined &&
+      input.basePrice === undefined &&
+      input.description === undefined &&
+      input.imageUrl === undefined
+    ) {
+      throw new InventoryRequestError(
+        400,
+        "Provide title, category, basePrice, description, or imageUrl"
+      );
     }
 
     const result = await updateInventoryProduct(id, input);
@@ -99,7 +121,7 @@ export async function DELETE(request: Request, { params }: RouteContext) {
   try {
     const { id } = await params;
     const body = await readJsonBody(request);
-    const kind = readKind(body, request);
+    const kind = readKind(body, request, "product");
     const result =
       kind === "product"
         ? await deleteInventoryProduct(id)

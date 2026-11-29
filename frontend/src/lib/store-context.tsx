@@ -9,12 +9,8 @@ import {
   useState,
   type ReactNode
 } from "react";
-import {
-  defaultColor,
-  defaultSize,
-  findProduct,
-  type StoreProduct
-} from "./catalog";
+import { defaultColor, defaultSize, type StoreProduct } from "./catalog";
+import { findStoreProduct } from "./store-products";
 
 export type CartLine = {
   key: string;
@@ -226,7 +222,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const wishlistProducts = useMemo(
     () =>
       wishlist
-        .map((id) => findProduct(id))
+        .map((id) => findStoreProduct(id))
         .filter((product): product is StoreProduct => Boolean(product)),
     [wishlist]
   );

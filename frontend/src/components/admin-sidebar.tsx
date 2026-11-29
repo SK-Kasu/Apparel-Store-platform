@@ -2,11 +2,22 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowUpRight, LayoutDashboard, Package, ShieldCheck } from "lucide-react";
+import {
+  ArrowUpRight,
+  KeyRound,
+  LayoutDashboard,
+  Package,
+  ShieldCheck,
+  UserPlus,
+  Users
+} from "lucide-react";
 
 const ADMIN_NAV = [
   { href: "/admin", label: "Analytics", icon: LayoutDashboard },
-  { href: "/admin/inventory", label: "Inventory", icon: Package }
+  { href: "/admin/inventory", label: "Inventory", icon: Package },
+  { href: "/admin/staff", label: "Staff", icon: Users },
+  { href: "/admin/register", label: "Register", icon: UserPlus },
+  { href: "/admin/login", label: "Sign in", icon: KeyRound }
 ];
 
 function Brand({ compact = false }: { compact?: boolean }) {

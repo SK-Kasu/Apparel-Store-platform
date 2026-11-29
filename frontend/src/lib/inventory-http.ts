@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
+import { apiErrorResponse } from "./api-error";
 import { InventoryRequestError } from "./inventory-data";
 
 export const CATEGORY_OPTIONS = [
+  "New In",
   "Dresses",
   "Tops",
   "Outerwear",
@@ -14,10 +15,7 @@ export const CATEGORY_OPTIONS = [
 export const SIZE_OPTIONS = ["XS", "S", "M", "L", "XL", "XXL"] as const;
 
 export function inventoryErrorResponse(error: unknown) {
-  const status = error instanceof InventoryRequestError ? error.status : 500;
-  const message = error instanceof Error ? error.message : "Unexpected inventory error";
-
-  return NextResponse.json({ error: message }, { status });
+  return apiErrorResponse(error, "Unexpected inventory error");
 }
 
 export async function readJsonBody(request: Request): Promise<Record<string, unknown>> {

@@ -2,8 +2,13 @@ import { ProductHero } from "@/components/product-hero";
 import { Recommendations } from "@/components/recommendations";
 import { StoreShell } from "@/components/store-shell";
 import { TrustBanner } from "@/components/trust-banner";
+import { loadLiveStoreProducts } from "@/lib/store-inventory";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  const initialLive = await loadLiveStoreProducts();
+
   return (
     <StoreShell>
       <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -16,7 +21,7 @@ export default function Home() {
       </div>
 
       <ProductHero />
-      <Recommendations />
+      <Recommendations initialLive={initialLive} />
       <TrustBanner />
     </StoreShell>
   );

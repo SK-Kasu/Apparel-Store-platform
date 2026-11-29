@@ -1,9 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ChangeEvent,
+  type FormEvent
+} from "react";
+import Image from "next/image";
 import {
   AlertCircle,
   CheckCircle2,
+  ImagePlus,
   Loader2,
   Minus,
   Package,
@@ -16,6 +25,7 @@ import {
 import { AdminSidebar } from "@/components/admin-sidebar";
 
 const CATEGORY_OPTIONS = [
+  "New In",
   "Dresses",
   "Tops",
   "Outerwear",
@@ -47,7 +57,9 @@ type Product = {
   description: string;
   category: string;
   categoryId: string | null;
+  imageUrl: string | null;
   basePrice: number;
+  price: number;
   isArchived: boolean;
   createdAt: string;
   variantCount: number;
@@ -64,6 +76,8 @@ type InventoryPayload = {
 type Row = Variant & {
   productTitle: string;
   category: string;
+  description: string;
+  imageUrl: string | null;
 };
 
 type FormState = {
@@ -74,19 +88,25 @@ type FormState = {
   size: SizeOption;
   color: string;
   inventoryCount: string;
+  description: string;
+  imageUrl: string;
 };
 
 type EditingState = { variantId: string; productId: string } | null;
 
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
 function emptyForm(): FormState {
   return {
     title: "",
-    category: "Dresses",
+    category: "New In",
     basePrice: "",
     sku: "",
     size: "M",
     color: "",
-    inventoryCount: "0"
+    inventoryCount: "0",
+    description: "",
+    imageUrl: ""
   };
 }
 
@@ -130,6 +150,8 @@ export default function InventoryPage() {
   const [editing, setEditing] = useState<EditingState>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   const loadInventory = useCallback(async () => {
@@ -184,7 +206,9 @@ export default function InventoryPage() {
         product.variants.map((variant) => ({
           ...variant,
           productTitle: product.title,
-          category: product.category
+          category: product.category,
+          description: product.description,
+          imageUrl: product.imageUrl
         }))
       )
       .filter((row) =>
@@ -204,13 +228,24 @@ export default function InventoryPage() {
     setForm((previous) => ({ ...previous, [key]: value }));
   };
 
+  const resetImage = useCallback(() => {
+    setImageFile(null);
+    setImagePreview((previous) => {
+      if (previous && previous.startsWith("blob:")) URL.revokeObjectURL(previous);
+      return null;
+    });
+  }, []);
+
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm());
+    resetImage();
     setDrawerOpen(true);
   };
 
   const openEdit = (row: Row) => {
+    const product = products.find((item) => item.id === row.productId);
+
     setEditing({ variantId: row.id, productId: row.productId });
     setForm({
       title: row.productTitle,
@@ -221,9 +256,60 @@ export default function InventoryPage() {
       sku: row.sku,
       size: SIZE_OPTIONS.includes(row.size as SizeOption) ? (row.size as SizeOption) : "M",
       color: row.color,
-      inventoryCount: String(row.inventoryCount)
+      inventoryCount: String(row.inventoryCount),
+      description: product?.description ?? row.description,
+      imageUrl: product?.imageUrl ?? row.imageUrl ?? ""
     });
+    resetImage();
     setDrawerOpen(true);
+  };
+
+  const handleImageChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setError(null);
+
+    if (!file) {
+      resetImage();
+      return;
+    }
+
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Only JPEG, PNG, and WebP images are supported.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError("Images must be 5MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+
+    resetImage();
+    setImageFile(file);
+    setImagePreview(URL.createObjectURL(file));
+  };
+
+  const clearImage = () => {
+    resetImage();
+    setForm((previous) => ({ ...previous, imageUrl: "" }));
+  };
+
+  const uploadImage = async (): Promise<string> => {
+    if (!imageFile) return form.imageUrl.trim();
+
+    const data = new FormData();
+    data.append("image", imageFile);
+
+    const response = await fetch("/api/upload", { method: "POST", body: data });
+
+    if (!response.ok) throw new Error(await readError(response));
+
+    const payload = (await response.json()) as { url?: string };
+
+    if (!payload.url) throw new Error("The upload did not return an image URL.");
+
+    return payload.url;
   };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -248,6 +334,7 @@ export default function InventoryPage() {
     }
 
     try {
+      const imageUrl = await uploadImage();
       const headers = { "content-type": "application/json" };
 
       if (editing) {
@@ -258,7 +345,9 @@ export default function InventoryPage() {
             kind: "product",
             title: form.title,
             category: form.category,
-            basePrice: price
+            basePrice: price,
+            description: form.description.trim(),
+            imageUrl: imageUrl || null
           })
         });
 
@@ -283,11 +372,14 @@ export default function InventoryPage() {
           body: JSON.stringify({
             title: form.title,
             category: form.category,
+            price,
             basePrice: price,
             sku: form.sku,
             size: form.size,
             color: form.color,
-            inventoryCount: stock
+            inventoryCount: stock,
+            description: form.description.trim(),
+            imageUrl
           })
         });
 
@@ -298,6 +390,7 @@ export default function InventoryPage() {
       setDrawerOpen(false);
       setEditing(null);
       setForm(emptyForm());
+      resetImage();
       await loadInventory();
     } catch (submitError) {
       setError(
@@ -360,23 +453,23 @@ export default function InventoryPage() {
 
   const deleteRow = async (row: Row) => {
     const confirmed = window.confirm(
-      `Remove ${row.sku} from inventory? This action cannot be undone.`
+      `Remove ${row.productTitle} from the collection? This deletes the product, its variants, and its uploaded image. This action cannot be undone.`
     );
 
     if (!confirmed) return;
 
-    setPendingId(row.id);
+    setPendingId(row.productId);
     setError(null);
 
     try {
-      const response = await fetch(`/api/inventory/${row.id}`, {
+      const response = await fetch(`/api/inventory/${row.productId}`, {
         method: "DELETE",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ kind: "variant" })
+        body: JSON.stringify({ kind: "product" })
       });
 
       if (!response.ok) throw new Error(await readError(response));
-      setNotice(`${row.sku} removed from inventory.`);
+      setNotice(`${row.productTitle} removed from the collection.`);
       await loadInventory();
     } catch (deleteError) {
       setError(
@@ -389,6 +482,11 @@ export default function InventoryPage() {
 
   const inputClass =
     "h-11 w-full rounded-xl border border-[var(--inv-border)] bg-[var(--inv-input)] px-3.5 text-sm text-[var(--inv-text)] outline-none transition placeholder:text-[var(--inv-muted)] focus:border-[var(--inv-sand)]";
+
+  const areaClass =
+    "w-full rounded-xl border border-[var(--inv-border)] bg-[var(--inv-input)] px-3.5 py-3 text-sm text-[var(--inv-text)] outline-none transition placeholder:text-[var(--inv-muted)] focus:border-[var(--inv-sand)]";
+
+  const previewSrc = imagePreview ?? (form.imageUrl.trim() || null);
 
   return (
     <div className="admin-shell min-h-screen">
@@ -516,10 +614,31 @@ export default function InventoryPage() {
                           className="border-b border-[var(--inv-border)] last:border-0 hover:bg-[var(--inv-panel-soft)]"
                         >
                           <td className="px-5 py-4">
-                            <p className="text-sm font-medium text-[var(--inv-text)]">{row.productTitle}</p>
-                            <p className="mt-1 text-[10px] uppercase tracking-[0.16em] text-[var(--inv-muted)]">
-                              {row.category}
-                            </p>
+                            <div className="flex items-center gap-3">
+                              <span className="relative block h-14 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--inv-border)] bg-[var(--inv-panel-soft)]">
+                                {row.imageUrl ? (
+                                  <Image
+                                    src={row.imageUrl}
+                                    alt={row.productTitle}
+                                    fill
+                                    sizes="44px"
+                                    className="object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex h-full w-full items-center justify-center text-[var(--inv-muted)]">
+                                    <Package size={14} />
+                                  </span>
+                                )}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-[var(--inv-text)]">
+                                  {row.productTitle}
+                                </p>
+                                <p className="mt-1 text-[10px] uppercase tracking-[0.16em] text-[var(--inv-muted)]">
+                                  {row.category}
+                                </p>
+                              </div>
+                            </div>
                           </td>
                           <td className="px-4 py-4 font-mono text-[11px] text-[var(--inv-muted)]">{row.sku}</td>
                           <td className="px-4 py-4">
@@ -574,9 +693,10 @@ export default function InventoryPage() {
                               </button>
                               <button
                                 type="button"
-                                aria-label={`Delete ${row.sku}`}
+                                aria-label={`Remove Good: ${row.productTitle}`}
+                                title="Remove Good"
                                 onClick={() => void deleteRow(row)}
-                                disabled={pendingId === row.id}
+                                disabled={pendingId === row.productId}
                                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-danger)] hover:text-[var(--inv-danger)] disabled:opacity-50"
                               >
                                 <Trash2 size={13} />
@@ -593,9 +713,26 @@ export default function InventoryPage() {
                   {rows.map((row) => (
                     <article key={row.id} className="px-4 py-5 sm:px-5">
                       <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-[var(--inv-text)]">{row.productTitle}</p>
-                          <p className="mt-1 font-mono text-[10px] text-[var(--inv-muted)]">{row.sku}</p>
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="relative block h-14 w-11 shrink-0 overflow-hidden rounded-lg border border-[var(--inv-border)] bg-[var(--inv-panel-soft)]">
+                            {row.imageUrl ? (
+                              <Image
+                                src={row.imageUrl}
+                                alt={row.productTitle}
+                                fill
+                                sizes="44px"
+                                className="object-cover"
+                              />
+                            ) : (
+                              <span className="flex h-full w-full items-center justify-center text-[var(--inv-muted)]">
+                                <Package size={14} />
+                              </span>
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-[var(--inv-text)]">{row.productTitle}</p>
+                            <p className="mt-1 font-mono text-[10px] text-[var(--inv-muted)]">{row.sku}</p>
+                          </div>
                         </div>
                         <div className="flex shrink-0 gap-2">
                           <button
@@ -608,9 +745,10 @@ export default function InventoryPage() {
                           </button>
                           <button
                             type="button"
-                            aria-label={`Delete ${row.sku}`}
+                            aria-label={`Remove Good: ${row.productTitle}`}
+                            title="Remove Good"
                             onClick={() => void deleteRow(row)}
-                            disabled={pendingId === row.id}
+                            disabled={pendingId === row.productId}
                             className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-danger)] disabled:opacity-50"
                           >
                             <Trash2 size={13} />
@@ -703,6 +841,58 @@ export default function InventoryPage() {
 
             <form onSubmit={(event) => void handleSubmit(event)} className="flex flex-1 flex-col">
               <div className="flex-1 space-y-5 overflow-y-auto px-6 py-6">
+                <div className="block">
+                  <span className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[var(--inv-muted)]">
+                    Product image
+                  </span>
+                  <div className="mt-2 flex items-start gap-3">
+                    <span className="relative flex h-28 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--inv-border)] bg-[var(--inv-panel-soft)]">
+                      {previewSrc ? (
+                        <Image
+                          src={previewSrc}
+                          alt="Product image preview"
+                          fill
+                          sizes="96px"
+                          className="object-cover"
+                        />
+                      ) : (
+                        <ImagePlus size={20} className="text-[var(--inv-muted)]" />
+                      )}
+                    </span>
+
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={handleImageChange}
+                        className="block w-full text-[11px] text-[var(--inv-muted)] file:mr-3 file:cursor-pointer file:rounded-full file:border file:border-[var(--inv-border)] file:bg-[var(--inv-panel-soft)] file:px-3 file:py-1.5 file:text-[10px] file:font-semibold file:uppercase file:tracking-[0.16em] file:text-[var(--inv-text)]"
+                      />
+                      <input
+                        value={form.imageUrl}
+                        onChange={(event) =>
+                          updateField("imageUrl", event.target.value)
+                        }
+                        placeholder="…or paste an image URL"
+                        className={inputClass}
+                      />
+                      {imageFile ? (
+                        <p className="text-[10px] text-[var(--inv-muted)]">
+                          {imageFile.name} ready to upload
+                        </p>
+                      ) : null}
+                      {previewSrc ? (
+                        <button
+                          type="button"
+                          onClick={clearImage}
+                          className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--inv-danger)] transition hover:opacity-80"
+                        >
+                          Remove image
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
                 <label className="block">
                   <span className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[var(--inv-muted)]">
                     Product title
@@ -756,6 +946,19 @@ export default function InventoryPage() {
 
                 <label className="block">
                   <span className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[var(--inv-muted)]">
+                    Description
+                  </span>
+                  <textarea
+                    rows={4}
+                    value={form.description}
+                    onChange={(event) => updateField("description", event.target.value)}
+                    placeholder="Fabric, fit, and finish - what makes this piece special."
+                    className={`mt-2 ${areaClass}`}
+                  />
+                </label>
+
+                <label className="block">
+                  <span className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[var(--inv-muted)]">
                     SKU code
                   </span>
                   <input
@@ -801,7 +1004,7 @@ export default function InventoryPage() {
 
                 <label className="block">
                   <span className="text-[9px] font-semibold uppercase tracking-[0.22em] text-[var(--inv-muted)]">
-                    Initial stock quantity
+                    Stock quantity
                   </span>
                   <input
                     required

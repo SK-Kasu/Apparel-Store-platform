@@ -4,15 +4,17 @@ import { useRef } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight, SearchX } from "lucide-react";
 import { ProductCard } from "@/components/product-card";
-import { PRODUCTS } from "@/lib/catalog";
+import { PRODUCTS, type StoreProduct } from "@/lib/catalog";
 import { useStore } from "@/lib/store-context";
+import { mergeLiveProducts, useLiveProducts } from "@/lib/store-products";
 
-export function Recommendations() {
+export function Recommendations({ initialLive = [] }: { initialLive?: StoreProduct[] }) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const { search } = useStore();
+  const { products: liveProducts } = useLiveProducts(initialLive);
   const query = search.trim().toLowerCase();
 
-  const products = PRODUCTS.filter((product) => {
+  const products = mergeLiveProducts(PRODUCTS, liveProducts).filter((product) => {
     if (!query) return true;
     return (
       product.name.toLowerCase().includes(query) ||

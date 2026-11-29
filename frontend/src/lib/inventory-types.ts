@@ -17,6 +17,7 @@ export type InventoryProduct = {
   categoryId: string | null;
   imageUrl: string | null;
   basePrice: number;
+  price: number;
   sku: string;
   size: string;
   color: string;
@@ -44,6 +45,7 @@ export type CreateInventoryInput = {
   title: string;
   category: string;
   basePrice: number;
+  price?: number;
   sku: string;
   size: string;
   color: string;

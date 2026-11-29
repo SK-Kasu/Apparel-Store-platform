@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { ApiRequestError } from "./api-error";
+import { type MutationResult, withDatabaseFallback } from "./db-fallback";
+import { deleteLocalUpload } from "./uploads";
 import type {
   CreateInventoryInput,
   DeleteInventoryResult,
@@ -9,14 +12,6 @@ import type {
   UpdateProductInput,
   UpdateVariantInput
 } from "./inventory-types";
-
-type Source = "database" | "mock";
-
-type MutationResult<T> = {
-  data: T;
-  source: Source;
-  warning?: string;
-};
 
 type DecimalLike = { toFixed(digits: number): string };
 
@@ -61,53 +56,10 @@ const variantSelect = {
   createdAt: true
 } as const;
 
-export class InventoryRequestError extends Error {
-  readonly status: number;
-
+export class InventoryRequestError extends ApiRequestError {
   constructor(status: number, message: string) {
-    super(message);
+    super(status, message);
     this.name = "InventoryRequestError";
-    this.status = status;
-  }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Unknown database error";
-}
-
-function isDatabaseUnavailable(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-
-  const code = (error as Error & { code?: string }).code ?? "";
-  const message = error.message.toLowerCase();
-
-  return (
-    /^(p1001|p1002|p1003|p1017|p2021)$/.test(code) ||
-    message.includes("can't reach database") ||
-    message.includes("cant reach database") ||
-    message.includes("timed out") ||
-    message.includes("econnrefused") ||
-    message.includes("enotfound") ||
-    message.includes("did not initialize")
-  );
-}
-
-function fallbackEnabled(): boolean {
-  return process.env.INVENTORY_DB_FALLBACK !== "false";
-}
-
-async function withDatabaseFallback<T>(
-  operation: () => Promise<T>,
-  fallback: () => T
-): Promise<MutationResult<T>> {
-  try {
-    return { data: await operation(), source: "database" };
-  } catch (error) {
-    if (!isDatabaseUnavailable(error) || !fallbackEnabled()) {
-      throw error;
-    }
-
-    return { data: fallback(), source: "mock", warning: errorMessage(error) };
   }
 }
 
@@ -116,11 +68,24 @@ async function database() {
   return prisma;
 }
 
-function refreshProduct(product: InventoryProduct): InventoryProduct {
+type DerivedFields =
+  | "price"
+  | "sku"
+  | "size"
+  | "color"
+  | "inventoryCount"
+  | "variantCount"
+  | "stockTotal";
+
+type ProductSeed = Omit<InventoryProduct, DerivedFields> &
+  Partial<Pick<InventoryProduct, DerivedFields>>;
+
+function refreshProduct(product: ProductSeed): InventoryProduct {
   const primary = product.variants[0];
 
   return {
     ...product,
+    price: product.basePrice,
     sku: primary?.sku ?? "",
     size: primary?.size ?? "",
     color: primary?.color ?? "",
@@ -151,6 +116,7 @@ function seedMockState(): MockState {
         categoryId: "mock-category-outerwear",
         imageUrl: "/products/trench-coat.jpg",
         basePrice: 12999,
+        price: 12999,
         sku: "OUT-TRENCH-M-BEIGE",
         size: "M",
         color: "Beige",
@@ -190,6 +156,7 @@ function seedMockState(): MockState {
         categoryId: "mock-category-dresses",
         imageUrl: "/products/pleated-midi-dress.jpg",
         basePrice: 8999,
+        price: 8999,
         sku: "DRE-MIDI-S-SAGE",
         size: "S",
         color: "Sage",
@@ -229,6 +196,7 @@ function seedMockState(): MockState {
         categoryId: "mock-category-tops",
         imageUrl: "/products/ribbed-knit-top.jpg",
         basePrice: 4599,
+        price: 4599,
         sku: "TOP-RIB-XS-CREAM",
         size: "XS",
         color: "Cream",
@@ -297,22 +265,21 @@ function serializeVariant(variant: VariantRecord): InventoryVariant {
 }
 
 function serializeProduct(product: ProductRecord): InventoryProduct {
-  return {
+  return refreshProduct({
     id: product.id,
     title: product.title,
     description: product.description,
     category: product.category?.name ?? "Uncategorized",
     categoryId: product.categoryId,
+    imageUrl: product.imageUrl,
     basePrice: decimalToNumber(product.basePrice),
+    price: decimalToNumber(product.basePrice),
     isArchived: product.isArchived,
     createdAt: product.createdAt.toISOString(),
-    variantCount: product.variants.length,
-    stockTotal: product.variants.reduce(
-      (total, variant) => total + variant.inventoryCount,
-      0
-    ),
+    variantCount: 0,
+    stockTotal: 0,
     variants: product.variants.map(serializeVariant)
-  };
+  });
 }
 
 export async function listInventory(): Promise<InventoryPayload> {
@@ -413,6 +380,7 @@ async function createWithPrisma(input: CreateInventoryInput): Promise<InventoryP
         categoryId: category.id,
         title: input.title,
         description: input.description ?? "",
+        imageUrl: input.imageUrl ?? null,
         basePrice: price,
         variants: {
           create: [
@@ -457,6 +425,7 @@ function createMock(input: CreateInventoryInput): InventoryProduct {
     description: input.description ?? "",
     category: input.category,
     categoryId: randomUUID(),
+    imageUrl: input.imageUrl ?? null,
     basePrice: input.basePrice,
     isArchived: false,
     createdAt,
@@ -562,11 +531,15 @@ async function updateProductWithPrisma(
   const product = await prisma.$transaction(async (tx) => {
     const data: {
       title?: string;
+      description?: string;
+      imageUrl?: string | null;
       basePrice?: string;
       category?: { connect: { id: string } };
     } = {};
 
     if (input.title !== undefined) data.title = input.title;
+    if (input.description !== undefined) data.description = input.description;
+    if (input.imageUrl !== undefined) data.imageUrl = input.imageUrl;
     if (input.basePrice !== undefined) data.basePrice = input.basePrice.toFixed(2);
 
     if (input.category !== undefined) {
@@ -606,6 +579,8 @@ function updateMockProduct(id: string, input: UpdateProductInput): InventoryProd
     ...product,
     ...(input.title !== undefined ? { title: input.title } : {}),
     ...(input.category !== undefined ? { category: input.category } : {}),
+    ...(input.description !== undefined ? { description: input.description } : {}),
+    ...(input.imageUrl !== undefined ? { imageUrl: input.imageUrl } : {}),
     ...(input.basePrice !== undefined ? { basePrice: input.basePrice } : {})
   });
 
@@ -712,16 +687,18 @@ export async function deleteInventoryVariant(
 
 async function deleteProductWithPrisma(id: string): Promise<DeleteInventoryResult> {
   const prisma = await database();
-  const product = await prisma.product.update({
+  const product = await prisma.product.delete({
     where: { id },
-    data: { isArchived: true },
-    select: { id: true, title: true }
+    select: { id: true, title: true, imageUrl: true }
   });
 
+  deleteLocalUpload(product.imageUrl);
+
   return {
-    action: "archived-product",
+    action: "deleted-product",
     productId: product.id,
-    title: product.title
+    title: product.title,
+    imageUrl: product.imageUrl
   };
 }
 
@@ -733,13 +710,14 @@ function deleteMockProduct(id: string): DeleteInventoryResult {
     throw new InventoryRequestError(404, "Product not found");
   }
 
-  const product = store.products[productIndex];
-  store.products[productIndex] = refreshProduct({ ...product, isArchived: true });
+  const [product] = store.products.splice(productIndex, 1);
+  deleteLocalUpload(product.imageUrl);
 
   return {
-    action: "archived-product",
+    action: "deleted-product",
     productId: product.id,
-    title: product.title
+    title: product.title,
+    imageUrl: product.imageUrl
   };
 }
 

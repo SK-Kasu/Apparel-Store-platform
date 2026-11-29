@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createInventoryItem, listInventory } from "@/lib/inventory-data";
+import { InventoryRequestError, createInventoryItem, listInventory } from "@/lib/inventory-data";
 import type { CreateInventoryInput } from "@/lib/inventory-types";
 import {
   asChoice,
@@ -35,10 +35,17 @@ export async function POST(request: Request) {
       throw new Error("tenantId must be a valid UUID");
     }
 
+    const rawPrice = body.basePrice ?? body.price;
+
+    if (rawPrice === undefined) {
+      throw new InventoryRequestError(400, "basePrice (price) is required");
+    }
+
     const input: CreateInventoryInput = {
       title: asText(body.title, "title", { min: 2, max: 200 }),
       category: asChoice(body.category, CATEGORY_OPTIONS, "category"),
-      basePrice: asNumber(body.basePrice, "basePrice", { min: 0.01 }),
+      basePrice: asNumber(rawPrice, "basePrice", { min: 0.01 }),
+      price: asNumber(rawPrice, "price", { min: 0.01 }),
       sku: asText(body.sku, "sku", { min: 2, max: 64 }),
       size: asChoice(body.size, SIZE_OPTIONS, "size"),
       color: asText(body.color, "color", { min: 2, max: 64 }),
@@ -47,6 +54,10 @@ export async function POST(request: Request) {
         body.description === undefined
           ? undefined
           : asText(body.description, "description", { min: 0, max: 2000 }),
+      imageUrl:
+        body.imageUrl === undefined || body.imageUrl === null || body.imageUrl === ""
+          ? undefined
+          : asText(body.imageUrl, "imageUrl", { min: 1, max: 2000 }),
       tenantId
     };
 
