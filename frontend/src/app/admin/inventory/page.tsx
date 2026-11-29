@@ -13,12 +13,14 @@ import {
   AlertCircle,
   CheckCircle2,
   ImagePlus,
+  KeyRound,
   Loader2,
   Minus,
   Package,
   Pencil,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   X
 } from "lucide-react";
@@ -94,6 +96,19 @@ type FormState = {
 
 type EditingState = { variantId: string; productId: string } | null;
 
+type Session = {
+  authenticated: boolean;
+  account: { id: string; name: string; role: string } | null;
+};
+
+type PhotoEdit = {
+  file: File | null;
+  preview: string | null;
+  saving: boolean;
+  saved: boolean;
+  error: string | null;
+};
+
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 function emptyForm(): FormState {
@@ -108,6 +123,10 @@ function emptyForm(): FormState {
     description: "",
     imageUrl: ""
   };
+}
+
+function blankPhotoEdit(): PhotoEdit {
+  return { file: null, preview: null, saving: false, saved: false, error: null };
 }
 
 function formatKSh(value: number): string {
@@ -153,6 +172,9 @@ export default function InventoryPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [photoEdits, setPhotoEdits] = useState<Record<string, PhotoEdit>>({});
 
   const loadInventory = useCallback(async () => {
     setLoading(true);
@@ -179,6 +201,35 @@ export default function InventoryPage() {
   useEffect(() => {
     void loadInventory();
   }, [loadInventory]);
+
+  useEffect(() => {
+    let active = true;
+
+    const loadSession = async () => {
+      try {
+        const response = await fetch("/api/auth", { cache: "no-store" });
+
+        if (!response.ok) {
+          if (active) setSession({ authenticated: false, account: null });
+          return;
+        }
+
+        const payload = (await response.json()) as Session;
+
+        if (active) setSession(payload);
+      } catch {
+        if (active) setSession({ authenticated: false, account: null });
+      } finally {
+        if (active) setSessionLoading(false);
+      }
+    };
+
+    void loadSession();
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -219,6 +270,18 @@ export default function InventoryPage() {
       )
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [products, query]);
+
+  const primaryVariantIds = useMemo(
+    () =>
+      new Set(
+        products
+          .map((product) => product.variants[0]?.id)
+          .filter((id): id is string => Boolean(id))
+      ),
+    [products]
+  );
+
+  const isAuthorized = session?.authenticated === true && Boolean(session.account);
 
   const totalSkus = products.reduce((total, product) => total + product.variantCount, 0);
   const totalStock = products.reduce((total, product) => total + product.stockTotal, 0);
@@ -312,8 +375,139 @@ export default function InventoryPage() {
     return payload.url;
   };
 
+  const handlePhotoSelect = (productId: string, event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setError(null);
+
+    if (!file) return;
+
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Only JPEG, PNG, and WebP images are supported.");
+      event.target.value = "";
+      return;
+    }
+
+    if (file.size > MAX_IMAGE_BYTES) {
+      setError("Images must be 5MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+
+    setPhotoEdits((previous) => {
+      const current = previous[productId];
+
+      if (current?.preview?.startsWith("blob:")) {
+        URL.revokeObjectURL(current.preview);
+      }
+
+      return {
+        ...previous,
+        [productId]: {
+          file,
+          preview: URL.createObjectURL(file),
+          saving: false,
+          saved: false,
+          error: null
+        }
+      };
+    });
+  };
+
+  const savePhoto = async (productId: string, title: string) => {
+    const current = photoEdits[productId];
+
+    if (!isAuthorized) {
+      setError("Sign in with an active staff account to update product photos.");
+      return;
+    }
+
+    if (!current?.file) {
+      setError("Choose a new photo before saving.");
+      return;
+    }
+
+    setPhotoEdits((previous) => ({
+      ...previous,
+      [productId]: {
+        ...(previous[productId] ?? blankPhotoEdit()),
+        saving: true,
+        saved: false,
+        error: null
+      }
+    }));
+    setError(null);
+    setNotice(null);
+
+    try {
+      const data = new FormData();
+      data.append("image", current.file);
+
+      const uploadResponse = await fetch("/api/upload", { method: "POST", body: data });
+
+      if (!uploadResponse.ok) throw new Error(await readError(uploadResponse));
+
+      const payload = (await uploadResponse.json()) as { url?: string };
+
+      if (!payload.url) throw new Error("The upload did not return an image URL.");
+
+      const response = await fetch(`/api/inventory/${productId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "product", imageUrl: payload.url })
+      });
+
+      if (!response.ok) throw new Error(await readError(response));
+
+      setProducts((previous) =>
+        previous.map((product) =>
+          product.id === productId ? { ...product, imageUrl: payload.url ?? null } : product
+        )
+      );
+
+      setPhotoEdits((previous) => {
+        const existing = previous[productId];
+
+        if (existing?.preview?.startsWith("blob:")) {
+          URL.revokeObjectURL(existing.preview);
+        }
+
+        return {
+          ...previous,
+          [productId]: {
+            file: null,
+            preview: payload.url ?? null,
+            saving: false,
+            saved: true,
+            error: null
+          }
+        };
+      });
+      setNotice(`Photo saved for ${title}.`);
+    } catch (photoError) {
+      const message =
+        photoError instanceof Error ? photoError.message : "Unable to save that photo.";
+
+      setPhotoEdits((previous) => ({
+        ...previous,
+        [productId]: {
+          ...(previous[productId] ?? blankPhotoEdit()),
+          saving: false,
+          saved: false,
+          error: message
+        }
+      }));
+      setError(message);
+    }
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+
+    if (!isAuthorized) {
+      setError("Sign in with an active staff account to manage inventory.");
+      return;
+    }
+
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -402,6 +596,11 @@ export default function InventoryPage() {
   };
 
   const adjustStock = async (row: Row, delta: number) => {
+    if (!isAuthorized) {
+      setError("Sign in with an active staff account to adjust stock.");
+      return;
+    }
+
     const nextCount = Math.max(0, row.inventoryCount + delta);
 
     setPendingId(row.id);
@@ -452,6 +651,11 @@ export default function InventoryPage() {
   };
 
   const deleteRow = async (row: Row) => {
+    if (!isAuthorized) {
+      setError("Sign in with an active staff account to remove goods.");
+      return;
+    }
+
     const confirmed = window.confirm(
       `Remove ${row.productTitle} from the collection? This deletes the product, its variants, and its uploaded image. This action cannot be undone.`
     );
@@ -488,6 +692,68 @@ export default function InventoryPage() {
 
   const previewSrc = imagePreview ?? (form.imageUrl.trim() || null);
 
+  const renderPhotoEditor = (row: Row) => {
+    const edit = photoEdits[row.productId];
+    const preview = edit?.preview ?? row.imageUrl;
+
+    return (
+      <div className="flex items-center gap-2">
+        <span className="relative block h-12 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--inv-border)] bg-[var(--inv-panel-soft)]">
+          {preview ? (
+            <Image
+              src={preview}
+              alt={`${row.productTitle} photo`}
+              fill
+              sizes="40px"
+              className="object-cover"
+            />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center text-[var(--inv-muted)]">
+              <ImagePlus size={14} />
+            </span>
+          )}
+        </span>
+
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <input
+            type="file"
+            accept="image/*"
+            aria-label={`Choose a new photo for ${row.productTitle}`}
+            onChange={(event) => handlePhotoSelect(row.productId, event)}
+            disabled={edit?.saving}
+            className="block w-36 text-[9px] text-[var(--inv-muted)] file:mr-2 file:cursor-pointer file:rounded-full file:border file:border-[var(--inv-border)] file:bg-[var(--inv-panel-soft)] file:px-2 file:py-1 file:text-[8px] file:font-semibold file:uppercase file:tracking-[0.12em] file:text-[var(--inv-text)] disabled:opacity-50"
+          />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void savePhoto(row.productId, row.productTitle)}
+              disabled={edit?.saving || !edit?.file}
+              className="flex h-7 items-center gap-1 rounded-full bg-[var(--inv-sand)] px-2.5 text-[8px] font-semibold uppercase tracking-[0.14em] text-[#121212] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {edit?.saving ? (
+                <Loader2 size={10} className="animate-spin" />
+              ) : (
+                <ImagePlus size={10} />
+              )}
+              {edit?.saving ? "Saving" : "Save Photo"}
+            </button>
+            {edit?.saved ? (
+              <span className="flex items-center gap-1 rounded-full border border-[var(--inv-success)] bg-[var(--inv-success)]/10 px-2 py-0.5 text-[8px] font-semibold uppercase tracking-[0.12em] text-[var(--inv-success)]">
+                <CheckCircle2 size={10} />
+                Saved!
+              </span>
+            ) : null}
+          </div>
+          {edit?.error ? (
+            <span className="max-w-40 text-[9px] leading-tight text-[var(--inv-danger)]">
+              {edit.error}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="admin-shell min-h-screen">
       <AdminSidebar />
@@ -510,12 +776,38 @@ export default function InventoryPage() {
             <button
               type="button"
               onClick={openCreate}
-              className="flex h-12 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#121212] transition hover:brightness-95"
+              disabled={!isAuthorized}
+              title={isAuthorized ? "Add a new product" : "Sign in to manage inventory"}
+              className="flex h-12 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#121212] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus size={16} />
               Add New Regalia
             </button>
           </header>
+
+          {!sessionLoading && !isAuthorized ? (
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--inv-sand)] bg-[var(--inv-sand-soft)] px-5 py-4">
+              <div className="flex items-start gap-3">
+                <ShieldCheck size={18} className="mt-0.5 shrink-0 text-[var(--inv-sand)]" />
+                <div>
+                  <p className="text-sm font-medium text-[var(--inv-text)]">
+                    Staff access required
+                  </p>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--inv-muted)]">
+                    Sign in with an active company account to add regalia, save photos, or remove
+                    goods.
+                  </p>
+                </div>
+              </div>
+              <a
+                href="/admin/login"
+                className="flex h-10 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-4 text-[10px] font-semibold uppercase tracking-[0.18em] text-[#121212] transition hover:brightness-95"
+              >
+                <KeyRound size={14} />
+                Sign in
+              </a>
+            </div>
+          ) : null}
 
           <section className="mt-8 grid gap-3 sm:grid-cols-3" aria-label="Inventory summary">
             {[
@@ -596,10 +888,11 @@ export default function InventoryPage() {
             ) : (
               <>
                 <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[820px] border-collapse text-left">
+                  <table className="w-full min-w-[1040px] border-collapse text-left">
                     <thead>
                       <tr className="border-b border-[var(--inv-border)] text-[9px] uppercase tracking-[0.2em] text-[var(--inv-muted)]">
                         <th className="px-5 py-4 font-semibold">Product</th>
+                        <th className="px-4 py-4 font-semibold">Photo</th>
                         <th className="px-4 py-4 font-semibold">SKU</th>
                         <th className="px-4 py-4 font-semibold">Variant</th>
                         <th className="px-4 py-4 font-semibold">Price</th>
@@ -640,6 +933,19 @@ export default function InventoryPage() {
                               </div>
                             </div>
                           </td>
+                          <td className="px-4 py-4">
+                            {primaryVariantIds.has(row.id) ? (
+                              isAuthorized ? (
+                                renderPhotoEditor(row)
+                              ) : (
+                                <span className="text-[10px] text-[var(--inv-muted)]">
+                                  Sign in to edit
+                                </span>
+                              )
+                            ) : (
+                              <span className="text-[10px] text-[var(--inv-muted)]">—</span>
+                            )}
+                          </td>
                           <td className="px-4 py-4 font-mono text-[11px] text-[var(--inv-muted)]">{row.sku}</td>
                           <td className="px-4 py-4">
                             <div className="flex flex-wrap gap-1.5">
@@ -660,7 +966,7 @@ export default function InventoryPage() {
                                 type="button"
                                 aria-label={`Decrease stock for ${row.sku}`}
                                 onClick={() => void adjustStock(row, -1)}
-                                disabled={pendingId === row.id}
+                                disabled={pendingId === row.id || !isAuthorized}
                                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)] disabled:opacity-50"
                               >
                                 <Minus size={13} />
@@ -674,7 +980,7 @@ export default function InventoryPage() {
                                 type="button"
                                 aria-label={`Increase stock for ${row.sku}`}
                                 onClick={() => void adjustStock(row, 1)}
-                                disabled={pendingId === row.id}
+                                disabled={pendingId === row.id || !isAuthorized}
                                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)] disabled:opacity-50"
                               >
                                 <Plus size={13} />
@@ -687,7 +993,8 @@ export default function InventoryPage() {
                                 type="button"
                                 aria-label={`Edit ${row.sku}`}
                                 onClick={() => openEdit(row)}
-                                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)]"
+                                disabled={!isAuthorized}
+                                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)] disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 <Pencil size={13} />
                               </button>
@@ -696,10 +1003,11 @@ export default function InventoryPage() {
                                 aria-label={`Remove Good: ${row.productTitle}`}
                                 title="Remove Good"
                                 onClick={() => void deleteRow(row)}
-                                disabled={pendingId === row.productId}
-                                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-danger)] hover:text-[var(--inv-danger)] disabled:opacity-50"
+                                disabled={pendingId === row.productId || !isAuthorized}
+                                className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--inv-border)] px-2.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-[var(--inv-muted)] transition hover:border-[var(--inv-danger)] hover:text-[var(--inv-danger)] disabled:cursor-not-allowed disabled:opacity-50"
                               >
-                                <Trash2 size={13} />
+                                <Trash2 size={12} />
+                                Remove Good
                               </button>
                             </div>
                           </td>
@@ -739,7 +1047,8 @@ export default function InventoryPage() {
                             type="button"
                             aria-label={`Edit ${row.sku}`}
                             onClick={() => openEdit(row)}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)]"
+                            disabled={!isAuthorized}
+                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Pencil size={13} />
                           </button>
@@ -748,13 +1057,23 @@ export default function InventoryPage() {
                             aria-label={`Remove Good: ${row.productTitle}`}
                             title="Remove Good"
                             onClick={() => void deleteRow(row)}
-                            disabled={pendingId === row.productId}
-                            className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-danger)] disabled:opacity-50"
+                            disabled={pendingId === row.productId || !isAuthorized}
+                            className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--inv-border)] px-2.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-[var(--inv-danger)] disabled:cursor-not-allowed disabled:opacity-50"
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={12} />
+                            Remove Good
                           </button>
                         </div>
                       </div>
+
+                      {primaryVariantIds.has(row.id) && isAuthorized ? (
+                        <div className="mt-4 rounded-xl border border-[var(--inv-border)] bg-[var(--inv-panel-soft)] px-3 py-3">
+                          <p className="mb-2 text-[8px] font-semibold uppercase tracking-[0.18em] text-[var(--inv-muted)]">
+                            Update product photo
+                          </p>
+                          {renderPhotoEditor(row)}
+                        </div>
+                      ) : null}
 
                       <div className="mt-3 flex flex-wrap gap-1.5">
                         <span className="rounded-full border border-[var(--inv-border)] bg-[var(--inv-panel-soft)] px-2.5 py-1 text-[10px] text-[var(--inv-text)]">
@@ -775,7 +1094,7 @@ export default function InventoryPage() {
                             type="button"
                             aria-label={`Decrease stock for ${row.sku}`}
                             onClick={() => void adjustStock(row, -1)}
-                            disabled={pendingId === row.id}
+                            disabled={pendingId === row.id || !isAuthorized}
                             className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] disabled:opacity-50"
                           >
                             <Minus size={13} />
@@ -789,7 +1108,7 @@ export default function InventoryPage() {
                             type="button"
                             aria-label={`Increase stock for ${row.sku}`}
                             onClick={() => void adjustStock(row, 1)}
-                            disabled={pendingId === row.id}
+                            disabled={pendingId === row.id || !isAuthorized}
                             className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] disabled:opacity-50"
                           >
                             <Plus size={13} />
@@ -1032,8 +1351,12 @@ export default function InventoryPage() {
                   disabled={saving}
                   className="flex h-11 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#121212] transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {saving ? <Loader2 size={14} className="animate-spin" /> : null}
-                  {saving ? "Saving" : editing ? "Save changes" : "Add to collection"}
+                  {saving ? <Loader2 size={14} className="animate-spin" /> : <ImagePlus size={14} />}
+                  {saving
+                    ? "Saving"
+                    : editing
+                      ? "Save Changes & Photo"
+                      : "Save Product & Photo"}
                 </button>
               </div>
             </form>

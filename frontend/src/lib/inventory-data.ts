@@ -553,7 +553,12 @@ async function updateProductWithPrisma(
       data.category = { connect: { id: category.id } };
     }
 
-    return tx.product.update({
+    const previous = await tx.product.findUnique({
+      where: { id },
+      select: { imageUrl: true }
+    });
+
+    const updated = await tx.product.update({
       where: { id },
       data,
       include: {
@@ -561,6 +566,16 @@ async function updateProductWithPrisma(
         variants: { select: variantSelect, orderBy: { createdAt: "desc" } }
       }
     });
+
+    if (
+      input.imageUrl !== undefined &&
+      previous?.imageUrl &&
+      previous.imageUrl !== input.imageUrl
+    ) {
+      deleteLocalUpload(previous.imageUrl);
+    }
+
+    return updated;
   });
 
   return serializeProduct(product);
@@ -575,6 +590,7 @@ function updateMockProduct(id: string, input: UpdateProductInput): InventoryProd
   }
 
   const product = store.products[productIndex];
+  const previousImageUrl = product.imageUrl;
   const updated = refreshProduct({
     ...product,
     ...(input.title !== undefined ? { title: input.title } : {}),
@@ -585,6 +601,15 @@ function updateMockProduct(id: string, input: UpdateProductInput): InventoryProd
   });
 
   store.products[productIndex] = updated;
+
+  if (
+    input.imageUrl !== undefined &&
+    previousImageUrl &&
+    previousImageUrl !== input.imageUrl
+  ) {
+    deleteLocalUpload(previousImageUrl);
+  }
+
   return updated;
 }
 

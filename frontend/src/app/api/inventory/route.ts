@@ -1,6 +1,8 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { InventoryRequestError, createInventoryItem, listInventory } from "@/lib/inventory-data";
 import type { CreateInventoryInput } from "@/lib/inventory-types";
+import { requireStaff } from "@/lib/staff-auth";
 import {
   asChoice,
   asNumber,
@@ -26,6 +28,8 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    await requireStaff();
+
     const body = await readJsonBody(request);
 
     const tenantId =
@@ -62,6 +66,9 @@ export async function POST(request: Request) {
     };
 
     const result = await createInventoryItem(input);
+
+    revalidatePath("/");
+    revalidatePath("/shop/[category]", "page");
 
     return NextResponse.json(
       {

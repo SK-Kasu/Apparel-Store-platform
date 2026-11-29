@@ -154,6 +154,7 @@ export async function setSessionCookie(account: { id: string; role: StaffRole })
     httpOnly: true,
     sameSite: "lax",
     path: "/",
+    secure: process.env.NODE_ENV === "production",
     maxAge: SESSION_TTL_SECONDS
   });
 }

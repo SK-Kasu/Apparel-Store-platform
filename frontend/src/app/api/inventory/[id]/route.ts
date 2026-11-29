@@ -1,3 +1,4 @@
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import {
   deleteInventoryProduct,
@@ -6,6 +7,7 @@ import {
   updateInventoryProduct,
   updateInventoryVariant
 } from "@/lib/inventory-data";
+import { requireStaff } from "@/lib/staff-auth";
 import {
   asChoice,
   asNumber,
@@ -28,15 +30,33 @@ function readKind(
 ): InventoryKind {
   const raw = body.kind ?? new URL(request.url).searchParams.get("kind") ?? undefined;
 
-  if (raw === undefined) return fallback;
-  if (raw === "variant") return "variant";
-  if (raw === "product") return "product";
+  if (raw !== undefined) {
+    if (raw === "variant") return "variant";
+    if (raw === "product") return "product";
 
-  throw new InventoryRequestError(400, "kind must be 'variant' or 'product'");
+    throw new InventoryRequestError(400, "kind must be 'variant' or 'product'");
+  }
+
+  const hasVariantFields =
+    body.inventoryCount !== undefined || body.variantPrice !== undefined;
+  const hasProductFields =
+    body.title !== undefined ||
+    body.category !== undefined ||
+    body.basePrice !== undefined ||
+    body.price !== undefined ||
+    body.description !== undefined ||
+    body.imageUrl !== undefined;
+
+  if (hasVariantFields) return "variant";
+  if (hasProductFields) return "product";
+
+  return fallback;
 }
 
 export async function PATCH(request: Request, { params }: RouteContext) {
   try {
+    await requireStaff();
+
     const { id } = await params;
     const body = await readJsonBody(request);
     const kind = readKind(body, request, "variant");
@@ -59,6 +79,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
       }
 
       const result = await updateInventoryVariant(id, input);
+
+      revalidatePath("/");
+      revalidatePath("/shop/[category]", "page");
 
       return NextResponse.json({
         variant: result.data,
@@ -107,6 +130,9 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
     const result = await updateInventoryProduct(id, input);
 
+    revalidatePath("/");
+    revalidatePath("/shop/[category]", "page");
+
     return NextResponse.json({
       product: result.data,
       source: result.source,
@@ -119,6 +145,8 @@ export async function PATCH(request: Request, { params }: RouteContext) {
 
 export async function DELETE(request: Request, { params }: RouteContext) {
   try {
+    await requireStaff();
+
     const { id } = await params;
     const body = await readJsonBody(request);
     const kind = readKind(body, request, "product");
@@ -126,6 +154,9 @@ export async function DELETE(request: Request, { params }: RouteContext) {
       kind === "product"
         ? await deleteInventoryProduct(id)
         : await deleteInventoryVariant(id);
+
+    revalidatePath("/");
+    revalidatePath("/shop/[category]", "page");
 
     return NextResponse.json({
       ...result.data,

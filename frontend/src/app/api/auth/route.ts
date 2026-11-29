@@ -69,7 +69,7 @@ export async function GET() {
 
   const account = await findStaffById(session.userId);
 
-  if (!account) {
+  if (!account || !account.isActive) {
     await clearSessionCookie();
     return NextResponse.json({ authenticated: false, account: null });
   }

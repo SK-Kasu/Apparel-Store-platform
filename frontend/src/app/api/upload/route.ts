@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { NextResponse } from "next/server";
 import { apiErrorResponse } from "@/lib/api-error";
+import { requireStaff } from "@/lib/staff-auth";
 import {
   MAX_IMAGE_BYTES,
   UploadError,
@@ -28,6 +29,8 @@ function pickImage(form: FormData): File | null {
 
 export async function POST(request: Request) {
   try {
+    await requireStaff();
+
     const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
 
     if (!contentType.includes("multipart/form-data")) {

@@ -6,6 +6,7 @@ import {
   AlertCircle,
   BadgeCheck,
   CheckCircle2,
+  KeyRound,
   Loader2,
   Power,
   Search,
@@ -62,6 +63,7 @@ function formatDate(value: string): string {
 export default function StaffPage() {
   const [staff, setStaff] = useState<StaffAccount[]>([]);
   const [session, setSession] = useState<Session | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,6 +71,7 @@ export default function StaffPage() {
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   const loadStaff = useCallback(async () => {
+    setLoading(true);
     setError(null);
 
     try {
@@ -88,6 +91,8 @@ export default function StaffPage() {
   }, []);
 
   const loadSession = useCallback(async () => {
+    setSessionLoading(true);
+
     try {
       const response = await fetch("/api/auth", { cache: "no-store" });
 
@@ -99,13 +104,26 @@ export default function StaffPage() {
       setSession((await response.json()) as Session);
     } catch {
       setSession({ authenticated: false, account: null });
+    } finally {
+      setSessionLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadStaff();
     void loadSession();
-  }, [loadStaff, loadSession]);
+  }, [loadSession]);
+
+  useEffect(() => {
+    if (!session?.authenticated) {
+      setStaff([]);
+      setLoading(false);
+      return;
+    }
+
+    void loadStaff();
+  }, [session, loadStaff]);
+
+  const isAdmin = session?.authenticated === true && session.account?.role === "ADMIN";
 
   useEffect(() => {
     if (!notice) return;
@@ -125,6 +143,11 @@ export default function StaffPage() {
   });
 
   const patchAccount = async (account: StaffAccount, patch: Record<string, boolean>) => {
+    if (!isAdmin) {
+      setError("Administrator access is required to change staff accounts.");
+      return;
+    }
+
     setPendingId(account.id);
     setError(null);
     setNotice(null);
@@ -157,6 +180,11 @@ export default function StaffPage() {
   };
 
   const removeAccount = async (account: StaffAccount) => {
+    if (!isAdmin) {
+      setError("Administrator access is required to remove staff accounts.");
+      return;
+    }
+
     const confirmed = window.confirm(
       `Remove ${account.name} (${account.email}) from the staff register? This cannot be undone.`
     );
@@ -221,14 +249,21 @@ export default function StaffPage() {
               >
                 Register worker
               </Link>
-              <Link
-                href="/admin/login"
-                prefetch={true}
-                className="flex h-12 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#121212] transition hover:brightness-95"
-              >
-                <ShieldCheck size={15} />
-                Sign in
-              </Link>
+              {session?.authenticated ? (
+                <span className="flex h-12 items-center gap-2 rounded-full border border-[var(--inv-sand)] bg-[var(--inv-sand-soft)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--inv-sand)]">
+                  <ShieldCheck size={15} />
+                  {isAdmin ? "Admin access" : "Staff access"}
+                </span>
+              ) : (
+                <Link
+                  href="/admin/login"
+                  prefetch={true}
+                  className="flex h-12 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#121212] transition hover:brightness-95"
+                >
+                  <ShieldCheck size={15} />
+                  Sign in
+                </Link>
+              )}
             </div>
           </header>
 
@@ -266,6 +301,16 @@ export default function StaffPage() {
             ) : null}
           </section>
 
+          {session?.authenticated && !isAdmin ? (
+            <div className="mt-6 flex items-start gap-3 rounded-2xl border border-[var(--inv-sand)] bg-[var(--inv-sand-soft)] px-4 py-3 text-sm text-[var(--inv-text)]">
+              <ShieldCheck size={17} className="mt-0.5 shrink-0 text-[var(--inv-sand)]" />
+              <span>
+                You can review the staff register, but administrator access is required to approve,
+                deactivate, or remove accounts.
+              </span>
+            </div>
+          ) : null}
+
           {error ? (
             <div
               role="alert"
@@ -286,6 +331,42 @@ export default function StaffPage() {
             </div>
           ) : null}
 
+          {sessionLoading ? (
+            <div className="mt-8 flex items-center justify-center gap-2 rounded-[1.75rem] border border-[var(--inv-border)] bg-[var(--inv-panel)] px-5 py-16 text-sm text-[var(--inv-muted)]">
+              <Loader2 size={17} className="animate-spin text-[var(--inv-sand)]" />
+              Checking your session...
+            </div>
+          ) : !session?.authenticated ? (
+            <section className="mt-8 rounded-[1.75rem] border border-[var(--inv-border)] bg-[var(--inv-panel)] px-6 py-14 text-center">
+              <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-[var(--inv-sand)] bg-[var(--inv-sand-soft)] text-[var(--inv-sand)]">
+                <KeyRound size={20} />
+              </span>
+              <p className="mt-5 font-serif text-2xl text-[var(--inv-text)]">
+                Staff access required
+              </p>
+              <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[var(--inv-muted)]">
+                Sign in with an administrator account to review registered workers, approve access,
+                or remove staff accounts.
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <Link
+                  href="/admin/login"
+                  prefetch={true}
+                  className="flex h-11 items-center gap-2 rounded-full bg-[var(--inv-sand)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[#121212] transition hover:brightness-95"
+                >
+                  <ShieldCheck size={14} />
+                  Sign in
+                </Link>
+                <Link
+                  href="/admin/register"
+                  prefetch={true}
+                  className="flex h-11 items-center gap-2 rounded-full border border-[var(--inv-border)] px-5 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)]"
+                >
+                  Register a worker
+                </Link>
+              </div>
+            </section>
+          ) : (
           <section className="mt-8 overflow-hidden rounded-[1.75rem] border border-[var(--inv-border)] bg-[var(--inv-panel)]">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--inv-border)] px-5 py-4">
               <div className="flex items-center gap-2">
@@ -408,7 +489,7 @@ export default function StaffPage() {
                                 onClick={() =>
                                   void patchAccount(account, { isActive: !account.isActive })
                                 }
-                                disabled={pendingId === account.id}
+                                disabled={pendingId === account.id || !isAdmin}
                                 className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--inv-border)] px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)] disabled:opacity-50"
                               >
                                 <Power size={12} />
@@ -420,7 +501,7 @@ export default function StaffPage() {
                                 onClick={() =>
                                   void patchAccount(account, { isApproved: !account.isApproved })
                                 }
-                                disabled={pendingId === account.id}
+                                disabled={pendingId === account.id || !isAdmin}
                                 className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--inv-border)] px-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--inv-muted)] transition hover:border-[var(--inv-sand)] hover:text-[var(--inv-sand)] disabled:opacity-50"
                               >
                                 <BadgeCheck size={12} />
@@ -431,7 +512,7 @@ export default function StaffPage() {
                                 aria-label={`Remove ${account.name}`}
                                 title="Remove staff account"
                                 onClick={() => void removeAccount(account)}
-                                disabled={pendingId === account.id}
+                                disabled={pendingId === account.id || !isAdmin}
                                 className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--inv-border)] text-[var(--inv-muted)] transition hover:border-[var(--inv-danger)] hover:text-[var(--inv-danger)] disabled:opacity-50"
                               >
                                 <Trash2 size={13} />
@@ -493,7 +574,7 @@ export default function StaffPage() {
                           type="button"
                           aria-label={`Toggle active status for ${account.name}`}
                           onClick={() => void patchAccount(account, { isActive: !account.isActive })}
-                          disabled={pendingId === account.id}
+                          disabled={pendingId === account.id || !isAdmin}
                           className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--inv-border)] px-3.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--inv-muted)] disabled:opacity-50"
                         >
                           <Power size={12} />
@@ -505,7 +586,7 @@ export default function StaffPage() {
                           onClick={() =>
                             void patchAccount(account, { isApproved: !account.isApproved })
                           }
-                          disabled={pendingId === account.id}
+                          disabled={pendingId === account.id || !isAdmin}
                           className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--inv-border)] px-3.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--inv-muted)] disabled:opacity-50"
                         >
                           <BadgeCheck size={12} />
@@ -515,7 +596,7 @@ export default function StaffPage() {
                           type="button"
                           aria-label={`Remove ${account.name}`}
                           onClick={() => void removeAccount(account)}
-                          disabled={pendingId === account.id}
+                          disabled={pendingId === account.id || !isAdmin}
                           className="flex h-9 items-center gap-1.5 rounded-full border border-[var(--inv-danger)] px-3.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--inv-danger)] disabled:opacity-50"
                         >
                           <Trash2 size={12} />
@@ -528,6 +609,7 @@ export default function StaffPage() {
               </>
             )}
           </section>
+          )}
         </main>
       </div>
     </div>

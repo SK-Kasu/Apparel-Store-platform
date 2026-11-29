@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin, requireStaff } from "@/lib/staff-auth";
 import {
   deleteStaffAccount,
   listStaffAccounts,
@@ -29,6 +30,8 @@ function readId(body: Record<string, unknown>, request: Request): string {
 
 export async function GET() {
   try {
+    await requireStaff();
+
     const result = await listStaffAccounts();
 
     return NextResponse.json({
@@ -44,6 +47,8 @@ export async function GET() {
 
 export async function PATCH(request: Request) {
   try {
+    await requireAdmin();
+
     const body = await readJsonBody(request);
     const id = readId(body, request);
 
@@ -71,6 +76,8 @@ export async function PATCH(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    await requireAdmin();
+
     const body = await readJsonBody(request);
     const id = readId(body, request);
 
