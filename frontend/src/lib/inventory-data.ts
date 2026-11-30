@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { ApiRequestError } from "./api-error";
 import { type MutationResult, withDatabaseFallback } from "./db-fallback";
 import { deleteLocalUpload } from "./uploads";
@@ -41,9 +43,42 @@ type ProductRecord = {
 
 type MockState = { products: InventoryProduct[] };
 
-const globalForInventory = globalThis as unknown as {
-  radiantInventoryMock?: MockState;
-};
+function frontendRoot(): string {
+  const cwd = process.cwd();
+
+  if (existsSync(path.join(cwd, "src", "app"))) return cwd;
+
+  const nested = path.join(cwd, "frontend");
+
+  if (existsSync(path.join(nested, "src", "app"))) return nested;
+
+  return cwd;
+}
+
+function mockStorePath(): string {
+  return path.join(frontendRoot(), "data", "inventory-store.json");
+}
+
+function persistMockState(state: MockState): void {
+  const file = mockStorePath();
+  mkdirSync(path.dirname(file), { recursive: true });
+
+  const temp = `${file}.${process.pid}.tmp`;
+  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+  renameSync(temp, file);
+}
+
+function readMockState(): MockState | null {
+  try {
+    const parsed = JSON.parse(readFileSync(mockStorePath(), "utf8")) as Partial<MockState>;
+
+    if (!Array.isArray(parsed.products)) return null;
+
+    return { products: parsed.products };
+  } catch {
+    return null;
+  }
+}
 
 const variantSelect = {
   id: true,
@@ -233,11 +268,13 @@ function seedMockState(): MockState {
 }
 
 function mockState(): MockState {
-  if (!globalForInventory.radiantInventoryMock) {
-    globalForInventory.radiantInventoryMock = seedMockState();
-  }
+  const existing = readMockState();
 
-  return globalForInventory.radiantInventoryMock;
+  if (existing) return existing;
+
+  const seeded = seedMockState();
+  persistMockState(seeded);
+  return seeded;
 }
 
 function decimalToNumber(value: DecimalLike): number {
@@ -446,6 +483,7 @@ function createMock(input: CreateInventoryInput): InventoryProduct {
   });
 
   store.products.unshift(product);
+  persistMockState(store);
   return product;
 }
 
@@ -505,6 +543,7 @@ function updateMockVariant(
     variants[variantIndex] = updated;
 
     store.products[productIndex] = refreshProduct({ ...product, variants });
+    persistMockState(store);
 
     return { ...updated, productTitle: product.title };
   }
@@ -601,6 +640,7 @@ function updateMockProduct(id: string, input: UpdateProductInput): InventoryProd
   });
 
   store.products[productIndex] = updated;
+  persistMockState(store);
 
   if (
     input.imageUrl !== undefined &&
@@ -676,6 +716,7 @@ function deleteMockVariant(id: string): DeleteInventoryResult {
 
     if (product.variants.length <= 1) {
       store.products[productIndex] = refreshProduct({ ...product, isArchived: true });
+      persistMockState(store);
 
       return {
         action: "archived-product",
@@ -689,6 +730,7 @@ function deleteMockVariant(id: string): DeleteInventoryResult {
       ...product,
       variants: product.variants.filter((item) => item.id !== id)
     });
+    persistMockState(store);
 
     return {
       action: "deleted-variant",
@@ -736,6 +778,7 @@ function deleteMockProduct(id: string): DeleteInventoryResult {
   }
 
   const [product] = store.products.splice(productIndex, 1);
+  persistMockState(store);
   deleteLocalUpload(product.imageUrl);
 
   return {

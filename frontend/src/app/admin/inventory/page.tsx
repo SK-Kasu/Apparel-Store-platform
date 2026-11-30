@@ -171,6 +171,8 @@ export default function InventoryPage() {
   const [saving, setSaving] = useState(false);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [isSavingImage, setIsSavingImage] = useState(false);
+  const [imageSaved, setImageSaved] = useState(false);
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
@@ -297,6 +299,7 @@ export default function InventoryPage() {
       if (previous && previous.startsWith("blob:")) URL.revokeObjectURL(previous);
       return null;
     });
+    setImageSaved(false);
   }, []);
 
   const openCreate = () => {
@@ -351,6 +354,7 @@ export default function InventoryPage() {
     resetImage();
     setImageFile(file);
     setImagePreview(URL.createObjectURL(file));
+    setImageSaved(false);
   };
 
   const clearImage = () => {
@@ -373,6 +377,70 @@ export default function InventoryPage() {
     if (!payload.url) throw new Error("The upload did not return an image URL.");
 
     return payload.url;
+  };
+
+  const saveEditingImage = async () => {
+    if (!editing) {
+      setError("Open an existing product to update its photo.");
+      return;
+    }
+
+    if (!isAuthorized) {
+      setError("Sign in with an active staff account to update product photos.");
+      return;
+    }
+
+    if (!imageFile) {
+      setError("Choose a new photo before saving.");
+      return;
+    }
+
+    setIsSavingImage(true);
+    setImageSaved(false);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const data = new FormData();
+      data.append("image", imageFile);
+
+      const uploadResponse = await fetch("/api/upload", { method: "POST", body: data });
+
+      if (!uploadResponse.ok) throw new Error(await readError(uploadResponse));
+
+      const uploadPayload = (await uploadResponse.json()) as { url?: string };
+
+      if (!uploadPayload.url) throw new Error("The upload did not return an image URL.");
+
+      const response = await fetch(`/api/inventory/${editing.productId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ kind: "product", imageUrl: uploadPayload.url })
+      });
+
+      if (!response.ok) throw new Error(await readError(response));
+
+      const payload = (await response.json().catch(() => null)) as {
+        product?: Product;
+      } | null;
+      const savedUrl = payload?.product?.imageUrl ?? uploadPayload.url;
+
+      setProducts((previous) =>
+        previous.map((product) =>
+          product.id === editing.productId ? { ...product, imageUrl: savedUrl } : product
+        )
+      );
+      setForm((previous) => ({ ...previous, imageUrl: savedUrl }));
+      resetImage();
+      setImageSaved(true);
+      setNotice("Image saved & live!");
+    } catch (imageError) {
+      setError(
+        imageError instanceof Error ? imageError.message : "Unable to save that image."
+      );
+    } finally {
+      setIsSavingImage(false);
+    }
   };
 
   const handlePhotoSelect = (productId: string, event: ChangeEvent<HTMLInputElement>) => {
@@ -1199,15 +1267,33 @@ export default function InventoryPage() {
                           {imageFile.name} ready to upload
                         </p>
                       ) : null}
-                      {previewSrc ? (
-                        <button
-                          type="button"
-                          onClick={clearImage}
-                          className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--inv-danger)] transition hover:opacity-80"
-                        >
-                          Remove image
-                        </button>
-                      ) : null}
+                      <div className="flex items-center gap-3">
+                        {previewSrc ? (
+                          <button
+                            type="button"
+                            onClick={clearImage}
+                            className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--inv-danger)] transition hover:opacity-80"
+                          >
+                            Remove image
+                          </button>
+                        ) : null}
+                        {editing ? (
+                          <button
+                            type="button"
+                            onClick={() => void saveEditingImage()}
+                            disabled={!imageFile || isSavingImage}
+                            className="bg-[#D4A373] text-zinc-950 font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
+                          >
+                            {isSavingImage ? "Saving..." : "Save Image"}
+                          </button>
+                        ) : null}
+                        {imageSaved ? (
+                          <span className="flex items-center gap-1 rounded-full border border-[var(--inv-success)] bg-[var(--inv-success)]/10 px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.12em] text-[var(--inv-success)]">
+                            <CheckCircle2 size={12} />
+                            Image saved &amp; live!
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 </div>
