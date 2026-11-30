@@ -75,7 +75,7 @@ export default function StaffPage() {
     setError(null);
 
     try {
-      const response = await fetch("/api/staff", { cache: "no-store" });
+      const response = await fetch("/api/admin/staff", { cache: "no-store" });
 
       if (!response.ok) throw new Error(await readError(response));
 
@@ -153,7 +153,7 @@ export default function StaffPage() {
     setNotice(null);
 
     try {
-      const response = await fetch("/api/staff", {
+      const response = await fetch("/api/admin/staff", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: account.id, ...patch })
@@ -196,7 +196,7 @@ export default function StaffPage() {
     setNotice(null);
 
     try {
-      const response = await fetch("/api/staff", {
+      const response = await fetch("/api/admin/staff", {
         method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: account.id })

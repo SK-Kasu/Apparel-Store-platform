@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { createStaffAccount, setSessionCookie } from "@/lib/staff-data";
+import { setSessionCookie } from "@/lib/staff-data";
+import { createStaffAccount } from "@/lib/staff-store";
 import {
   StaffRequestError,
   asEmail,

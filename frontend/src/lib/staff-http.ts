@@ -3,7 +3,7 @@ import {
   STAFF_ROLES,
   StaffRequestError,
   type StaffRole
-} from "./staff-data";
+} from "./staff-store";
 
 export { StaffRequestError };
 

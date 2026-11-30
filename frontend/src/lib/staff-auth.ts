@@ -1,9 +1,9 @@
+import { getSession } from "./staff-data";
 import {
   StaffRequestError,
   findStaffById,
-  getSession,
   type StaffAccount
-} from "./staff-data";
+} from "./staff-store";
 
 export async function getAuthenticatedStaff(): Promise<StaffAccount | null> {
   const session = await getSession();
@@ -12,7 +12,7 @@ export async function getAuthenticatedStaff(): Promise<StaffAccount | null> {
 
   const account = await findStaffById(session.userId);
 
-  if (!account || !account.isActive) return null;
+  if (!account || !account.isActive || !account.isApproved) return null;
 
   return account;
 }

@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 import {
   clearSessionCookie,
+  getSession,
+  setSessionCookie
+} from "@/lib/staff-data";
+import {
   findStaffByEmail,
   findStaffById,
-  getSession,
-  setSessionCookie,
   verifyPassword,
   type StaffAccount,
   type StaffRecord
-} from "@/lib/staff-data";
+} from "@/lib/staff-store";
 import {
   StaffRequestError,
   asEmail,
@@ -52,6 +54,10 @@ export async function POST(request: Request) {
       throw new StaffRequestError(403, "This account has been deactivated");
     }
 
+    if (!account.isApproved) {
+      throw new StaffRequestError(403, "Account pending admin approval");
+    }
+
     await setSessionCookie(account);
 
     return NextResponse.json({ account: publicAccount(account) });
@@ -69,7 +75,7 @@ export async function GET() {
 
   const account = await findStaffById(session.userId);
 
-  if (!account || !account.isActive) {
+  if (!account || !account.isActive || !account.isApproved) {
     await clearSessionCookie();
     return NextResponse.json({ authenticated: false, account: null });
   }
